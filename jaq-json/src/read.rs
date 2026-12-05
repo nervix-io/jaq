@@ -41,12 +41,48 @@ pub fn parse_single(slice: &[u8]) -> Result<Val, Error> {
 }
 
 /// Parse a sequence of JSON values.
+///
+/// Use [`Values`] to also learn where each value ends.
 pub fn parse_many(slice: &[u8]) -> impl Iterator<Item = Result<Val, Error>> + '_ {
-    let offset = |rest: &[u8]| rest.as_ptr() as usize - slice.as_ptr() as usize;
-    let mut lexer = SliceLexer::new(slice);
-    core::iter::from_fn(move || {
-        Some(parse(ws_tk(&mut lexer)?, &mut lexer).map_err(|e| Error(offset(lexer.as_slice()), e)))
-    })
+    Values::new(slice)
+}
+
+/// Lazily parsed sequence of JSON values in a slice.
+///
+/// This yields the same values as [`parse_many`].
+/// In addition, [`Values::offset`] tells how much of the slice has been read,
+/// so that a caller can find out where each value ends,
+/// for example to parse values from input that arrives in parts.
+pub struct Values<'a> {
+    slice: &'a [u8],
+    lexer: SliceLexer<'a>,
+}
+
+impl<'a> Values<'a> {
+    /// Parse the values in the given slice.
+    pub fn new(slice: &'a [u8]) -> Self {
+        let lexer = SliceLexer::new(slice);
+        Self { slice, lexer }
+    }
+
+    /// Return the number of bytes of the slice that have been read so far.
+    ///
+    /// After a value has been yielded, this is the offset just past the value;
+    /// whitespace and comments after it are read only when the next value is requested.
+    /// After an error has been yielded, this is the offset where the error occurred.
+    pub fn offset(&self) -> usize {
+        self.slice.len() - self.lexer.as_slice().len()
+    }
+}
+
+impl Iterator for Values<'_> {
+    type Item = Result<Val, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let next = ws_tk(&mut self.lexer)?;
+        let value = parse(next, &mut self.lexer);
+        Some(value.map_err(|e| Error(self.offset(), e)))
+    }
 }
 
 #[cfg(feature = "std")]
